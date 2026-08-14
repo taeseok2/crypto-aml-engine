@@ -1,0 +1,68 @@
+# .github/workflows/ci.yml
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-cov ruff
+
+      - name: Lint
+        run: ruff check src tests dashboards
+
+      - name: Run test suite
+        run: pytest -v --cov=src --cov-report=term-missing --cov-fail-under=85
+
+      - name: End-to-end pipeline run (zero-loss gate)
+        run: |
+          python -m src.mock_data
+          python -m src.ingestion --db data/aml.duckdb
+          python - <<'PY'
+          import duckdb
+          con = duckdb.connect("data/aml.duckdb", read_only=True)
+          status, variance = con.execute(
+              "SELECT status, variance_rows FROM audit_reconciliation ORDER BY checked_at DESC LIMIT 1"
+          ).fetchone()
+          assert status == "PASS" and variance == 0, f"reconciliation {status}, variance {variance}"
+          for view in ("v_rule_structuring", "v_rule_pass_through", "v_case_queue"):
+              rows = con.execute(f"SELECT COUNT(*) FROM {view}").fetchone()[0]
+              assert rows > 0, f"{view} returned no rows"
+              print(f"{view}: {rows} rows")
+          print("pipeline gate OK")
+          PY
+
+      - name: Upload warehouse artifact
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aml-warehouse
+          path: data/aml.duckdb
+          retention-days: 7
