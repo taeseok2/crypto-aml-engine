@@ -85,7 +85,15 @@ components AS (
 scored AS (
     SELECT
         c.*,
-        w.w_sanctions    * LEAST(1.0, c.sanctioned_tx_count / 1.0)                AS score_sanctions,
+        -- A sanctions hit is never a rounding error, so any hit earns 75% of the
+        -- weight immediately. The remaining 25% scales with repetition and dollar
+        -- exposure, so a wallet with one $19k contact does not tie with one that
+        -- moved $250k across three contacts.
+        w.w_sanctions    * CASE WHEN c.sanctioned_tx_count > 0
+                                THEN LEAST(1.0, 0.75
+                                     + 0.15 * LEAST(1.0, (c.sanctioned_tx_count - 1) / 2.0)
+                                     + 0.10 * LEAST(1.0, c.sanctioned_usd / 100000.0))
+                                ELSE 0 END                                       AS score_sanctions,
         -- A rule hit is already meaningful, so a triggered wallet earns 70% of the
         -- structuring weight at the 3-leg threshold and escalates from there.
         w.w_structuring  * CASE WHEN c.structuring_leg_count > 0
@@ -121,6 +129,10 @@ SELECT
     ROUND(score_pass_through, 1) AS score_pass_through,
     ROUND(score_velocity, 1)     AS score_velocity,
     ROUND(score_data_quality, 1) AS score_data_quality,
+    -- A direct contact with an active sanctions list is a mandatory review
+    -- regardless of where the composite score lands. Kept as a separate flag so
+    -- the score stays an honest ranking signal rather than being force-inflated.
+    (sanctioned_tx_count > 0) AS is_mandatory_review,
     sanctioned_tx_count, sanctioned_usd, list_name, sanctioned_entity,
     structuring_leg_count, structuring_peak_legs, structuring_peak_usd,
     pass_through_hops, fastest_dwell_minutes, max_retention_ratio, forwarded_usd,
@@ -143,11 +155,13 @@ SELECT
     r.wallet_address,
     r.risk_score,
     r.risk_tier,
+    r.is_mandatory_review,
     COALESCE(t.rule_tags, 'NONE') AS rule_tags,
     CONCAT_WS(' | ',
         CASE WHEN r.sanctioned_tx_count > 0
              THEN 'Sanctioned counterparty x' || r.sanctioned_tx_count
-                  || ' (' || COALESCE(r.list_name, 'n/a') || ')' END,
+                  || ' (' || COALESCE(r.list_name, 'n/a') || ', $'
+                  || CAST(ROUND(r.sanctioned_usd, 0) AS VARCHAR) || ' exposure)' END,
         CASE WHEN r.structuring_leg_count > 0
              THEN 'Structuring: ' || r.structuring_peak_legs || ' legs in 24h, peak $'
                   || CAST(ROUND(r.structuring_peak_usd, 0) AS VARCHAR) END,
@@ -165,4 +179,4 @@ FROM v_risk_score r
 LEFT JOIN tags t          ON t.wallet_address = r.wallet_address
 LEFT JOIN wallet_labels l ON l.wallet_address = r.wallet_address
 WHERE r.risk_score > 0
-ORDER BY r.risk_score DESC, r.volume_usd DESC;
+ORDER BY r.is_mandatory_review DESC, r.risk_score DESC, r.volume_usd DESC;

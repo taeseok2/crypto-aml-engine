@@ -3,5 +3,6 @@ duckdb>=1.0.0
 pandas>=2.0.0
 numpy>=1.24.0
 pytz>=2024.1   # required by duckdb for TIMESTAMPTZ -> pandas conversion
-streamlit>=1.36.0
+streamlit>=1.49.0
+typing_extensions>=4.10.0  # altair (streamlit charts) needs TypeIs; conda base often ships 4.x<4.10
 pytest>=8.0.0

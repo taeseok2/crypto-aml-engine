@@ -44,6 +44,7 @@ def render_kpis() -> None:
             (SELECT COUNT(DISTINCT record_uid) FROM audit_exceptions WHERE is_quarantined) AS quarantined,
             (SELECT COUNT(*) FROM audit_exceptions WHERE resolved_at IS NULL)   AS open_exceptions,
             (SELECT COUNT(*) FROM v_risk_score WHERE risk_tier IN ('CRITICAL','HIGH')) AS high_risk,
+            (SELECT COUNT(*) FROM v_risk_score WHERE is_mandatory_review)       AS mandatory_review,
             (SELECT COUNT(*) FROM audit_reconciliation WHERE status = 'FAIL')   AS failed_controls,
             (SELECT COUNT(*) FROM audit_reconciliation)                         AS total_controls
         """
@@ -56,11 +57,12 @@ def render_kpis() -> None:
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Total processed volume", f"${float(kpis['volume_usd']):,.0f}")
-    c2.metric("Clean transactions", f"{int(kpis['clean_tx']):,}", f"of {source_rows:,} sourced")
+    c2.metric("Clean transactions", f"{int(kpis['clean_tx']):,}",
+              f"of {source_rows:,} sourced", delta_color="off")
     c3.metric("Reconciliation exception rate", f"{exception_rate:.2f}%",
               f"{int(kpis['quarantined']):,} quarantined", delta_color="inverse")
     c4.metric("High-risk wallets", f"{int(kpis['high_risk']):,}",
-              f"{int(kpis['open_exceptions']):,} open findings", delta_color="off")
+              f"{int(kpis['mandatory_review']):,} mandatory sanctions review", delta_color="off")
     c5.metric("Zero-loss control pass rate", f"{pass_rate:.0f}%",
               "balanced" if not int(kpis["failed_controls"]) else f"{int(kpis['failed_controls'])} FAIL",
               delta_color="normal" if not int(kpis["failed_controls"]) else "inverse")
@@ -74,13 +76,19 @@ def render_case_queue() -> None:
         return
 
     f1, f2, f3, f4 = st.columns([2, 2, 2, 3])
-    min_score = f1.slider("Minimum risk score", 0, 100, 40, step=5)
+    min_score = f1.slider("Minimum risk score", 0, 100, 30, step=5)
     tiers = f2.multiselect("Risk tier", ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
                            default=["CRITICAL", "HIGH", "MEDIUM"])
     rules = f3.multiselect("Rule trigger", ["SANCTIONS", "STRUCTURING", "PASS_THROUGH"])
     wallet_filter = f4.text_input("Wallet address contains", "").strip().lower()
+    escalated_only = st.checkbox(
+        "Mandatory sanctions review only", value=False,
+        help="Direct contact with an active sanctions list. Reviewable regardless of score.",
+    )
 
     view = cases[cases["risk_score"] >= min_score]
+    if escalated_only:
+        view = view[view["is_mandatory_review"]]
     if tiers:
         view = view[view["risk_tier"].isin(tiers)]
     for rule in rules:
@@ -90,17 +98,21 @@ def render_case_queue() -> None:
 
     st.caption(f"{len(view):,} of {len(cases):,} wallets match the current filter.")
     st.dataframe(
-        view[["wallet_address", "risk_score", "risk_tier", "rule_tags", "narrative",
-              "volume_usd", "tx_count", "counterparty_count", "last_seen_ts"]],
-        use_container_width=True, hide_index=True,
+        view[["wallet_address", "risk_score", "risk_tier", "is_mandatory_review", "rule_tags",
+              "narrative", "volume_usd", "tx_count", "counterparty_count", "last_seen_ts"]],
+        width="stretch", hide_index=True,
         column_config={
             "wallet_address": st.column_config.TextColumn("Wallet", width="medium"),
             "risk_score": st.column_config.ProgressColumn("Risk score", min_value=0,
                                                           max_value=100, format="%.1f"),
             "risk_tier": st.column_config.TextColumn("Tier", width="small"),
+            "is_mandatory_review": st.column_config.CheckboxColumn("Sanctions review", width="small"),
             "rule_tags": st.column_config.TextColumn("Triggers", width="medium"),
             "narrative": st.column_config.TextColumn("Alert narrative", width="large"),
             "volume_usd": st.column_config.NumberColumn("Volume (USD)", format="$%.0f"),
+            "tx_count": st.column_config.NumberColumn("Transactions", width="small"),
+            "counterparty_count": st.column_config.NumberColumn("Counterparties", width="small"),
+            "last_seen_ts": st.column_config.DatetimeColumn("Last activity", format="YYYY-MM-DD HH:mm"),
         },
     )
     st.download_button("Export filtered queue (CSV)",
@@ -122,7 +134,7 @@ def render_case_queue() -> None:
                 FROM v_risk_score WHERE wallet_address = ?
                 """, (selected,)
             ).T.rename(columns={0: "points"}),
-            use_container_width=True,
+            width="stretch",
         )
     with right:
         st.markdown("**Pass-through hops**")
@@ -134,8 +146,32 @@ def render_case_queue() -> None:
             ORDER BY outbound_ts DESC LIMIT 25
             """, (selected,)
         )
-        st.dataframe(hops, use_container_width=True, hide_index=True) if not hops.empty \
-            else st.caption("No rapid pass-through hops for this wallet.")
+        if hops.empty:
+            st.caption("No rapid pass-through hops for this wallet.")
+        else:
+            st.dataframe(hops, width="stretch", hide_index=True)
+
+    st.markdown("**Rule A evidence: sub-threshold legs and their rolling 24h window**")
+    legs = query(
+        """
+        SELECT tx_ts, to_wallet AS beneficiary, amount_usd,
+               win_tx_count AS legs_in_window, win_sum_usd AS window_total_usd,
+               minutes_since_prev_leg
+        FROM v_structuring_window
+        WHERE from_wallet = ? AND is_structuring
+        ORDER BY tx_ts DESC LIMIT 25
+        """, (selected,)
+    )
+    if legs.empty:
+        st.caption("No structuring legs for this wallet.")
+    else:
+        st.dataframe(
+            legs, width="stretch", hide_index=True,
+            column_config={
+                "amount_usd": st.column_config.NumberColumn("Leg (USD)", format="$%.2f"),
+                "window_total_usd": st.column_config.NumberColumn("24h window total", format="$%.2f"),
+            },
+        )
 
     st.markdown("**Transaction history**")
     st.dataframe(
@@ -146,7 +182,7 @@ def render_case_queue() -> None:
             ORDER BY tx_ts DESC LIMIT 200
             """, (selected,)
         ),
-        use_container_width=True, hide_index=True,
+        width="stretch", hide_index=True,
     )
 
 
@@ -156,8 +192,11 @@ def render_audit_log() -> None:
         """
         SELECT rule_code, severity,
                COUNT(DISTINCT record_uid) AS records,
-               SUM(CASE WHEN is_quarantined THEN 1 ELSE 0 END) AS quarantined,
-               ROUND(SUM(COALESCE(amount_usd, 0)), 2) AS usd_withheld,
+               COUNT(DISTINCT CASE WHEN is_quarantined THEN record_uid END) AS quarantined,
+               -- Absolute value, and only for records actually withheld: advisory
+               -- rules still load, and DQ006 records carry negative amounts.
+               ROUND(SUM(CASE WHEN is_quarantined
+                              THEN ABS(COALESCE(amount_usd, 0)) ELSE 0 END), 2) AS usd_withheld,
                MAX(detected_at) AS last_detected
         FROM audit_exceptions
         GROUP BY rule_code, severity
@@ -170,7 +209,13 @@ def render_audit_log() -> None:
 
     left, right = st.columns([1, 2])
     with left:
-        st.dataframe(summary, use_container_width=True, hide_index=True)
+        st.dataframe(
+            summary, width="stretch", hide_index=True,
+            column_config={
+                "usd_withheld": st.column_config.NumberColumn("USD withheld", format="$%.2f"),
+                "last_detected": st.column_config.DatetimeColumn("Last seen", format="YYYY-MM-DD HH:mm"),
+            },
+        )
         st.bar_chart(summary.set_index("rule_code")["records"])
     with right:
         severities = st.multiselect("Severity", ["CRITICAL", "HIGH", "MEDIUM", "LOW"],
@@ -189,7 +234,7 @@ def render_audit_log() -> None:
         if rule_codes:
             detail = detail[detail["rule_code"].isin(rule_codes)]
         st.caption(f"{len(detail):,} exception rows")
-        st.dataframe(detail, use_container_width=True, hide_index=True)
+        st.dataframe(detail, width="stretch", hide_index=True)
 
         chosen = st.selectbox("Replay payload for record",
                               ["(none)"] + detail["record_uid"].head(200).tolist())
@@ -218,12 +263,16 @@ def render_reconciliation() -> None:
         st.success("All batches balance: source rows = loaded rows + quarantined rows.")
     else:
         st.error(f"{len(failures)} batch(es) failed the zero-loss control.")
-    st.dataframe(recon, use_container_width=True, hide_index=True)
+    st.dataframe(recon, width="stretch", hide_index=True)
 
 
 def main() -> None:
-    st.title("Crypto AML & Data Quality Analytics Engine")
-    st.caption(f"Warehouse: `{DB_PATH}`")
+    header, refresh = st.columns([6, 1])
+    header.title("Crypto AML & Data Quality Analytics Engine")
+    header.caption(f"Warehouse: `{DB_PATH}`")
+    if refresh.button("Refresh data", help="Clear the 60s query cache and re-read the warehouse"):
+        st.cache_data.clear()
+        st.rerun()
 
     if not Path(DB_PATH).exists():
         st.warning("Warehouse not found. Build it with `python -m src.ingestion --generate`.")

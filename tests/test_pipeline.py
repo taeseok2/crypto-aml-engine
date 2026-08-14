@@ -379,7 +379,7 @@ def test_rule_b_ignores_slow_or_partial_forwards(con, delay_minutes, forwarded_u
     assert con.execute("SELECT COUNT(*) FROM v_pass_through_hops").fetchone()[0] == 0
 
 
-def test_sanction_hit_dominates_the_risk_score(con):
+def test_sanction_hit_drives_the_risk_score_and_flags_mandatory_review(con):
     base = datetime(2026, 6, 1, tzinfo=timezone.utc)
     _load(con, pd.DataFrame([
         _raw_row("sx", int(base.timestamp()), WALLET_A, WALLET_C, usd_to_satoshi(25_000)),
@@ -388,12 +388,41 @@ def test_sanction_hit_dominates_the_risk_score(con):
         "INSERT INTO sanctioned_wallets (wallet_address, list_name, is_active) VALUES (?, 'OFAC_SDN', TRUE)",
         [WALLET_C],
     )
-    row = con.execute(
-        "SELECT risk_score, risk_tier, rule_tags FROM v_case_queue WHERE wallet_address = ?",
+    score, tier, escalated, tags = con.execute(
+        "SELECT risk_score, risk_tier, is_mandatory_review, rule_tags FROM v_case_queue WHERE wallet_address = ?",
         [WALLET_A],
     ).fetchone()
-    assert row[0] >= 45 and row[1] in {"MEDIUM", "HIGH", "CRITICAL"}
-    assert "SANCTIONS" in row[2]
+    assert score >= 33.75                       # 75% of the sanctions weight on any hit
+    assert tier in {"MEDIUM", "HIGH", "CRITICAL"}
+    assert escalated is True                    # reviewable regardless of where the score lands
+    assert "SANCTIONS" in tags
+
+
+def test_sanction_score_scales_with_exposure(con):
+    """Two wallets, one sanctioned contact each, must not tie when exposure differs."""
+    base = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    small = "bc1q" + "d" * 38
+    large = "bc1q" + "e" * 38
+    _load(con, pd.DataFrame([
+        _raw_row("small", int(base.timestamp()), small, WALLET_C, usd_to_satoshi(5_000)),
+        _raw_row("large", int(base.timestamp()), large, WALLET_C, usd_to_satoshi(250_000)),
+    ]), "B-EXPOSURE")
+    con.execute(
+        "INSERT INTO sanctioned_wallets (wallet_address, list_name, is_active) VALUES (?, 'OFAC_SDN', TRUE)",
+        [WALLET_C],
+    )
+    scores = dict(con.execute(
+        "SELECT wallet_address, risk_score FROM v_risk_score WHERE wallet_address IN (?, ?)",
+        [small, large],
+    ).fetchall())
+    assert scores[large] > scores[small]
+
+
+def test_wallets_without_sanction_contact_are_not_escalated(con, staged):
+    clean, exceptions = validate(staged)
+    quarantine(con, exceptions)
+    write_transactions(con, clean)
+    assert con.execute("SELECT COUNT(*) FROM v_risk_score WHERE is_mandatory_review").fetchone()[0] == 0
 
 
 def test_risk_score_is_bounded(con, staged):

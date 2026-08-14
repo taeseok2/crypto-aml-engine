@@ -189,7 +189,9 @@ def normalize(df: pd.DataFrame, source_file: str = "inline", batch_id: str | Non
     out["amount_satoshi"] = out["amount_satoshi"].map(parse_decimal)
     out["price_usd"] = out["price_usd"].map(parse_decimal)
     out["amount_usd"] = [
-        satoshi_to_usd(s, p) for s, p in zip(out["amount_satoshi"], out["price_usd"], strict=False)
+        # No strict= keyword: zip() gained it in 3.10 and the columns are the same
+        # length by construction, so pairing can never be ragged here.
+        satoshi_to_usd(s, p) for s, p in zip(out["amount_satoshi"], out["price_usd"])
     ]
     out["chain"] = out["chain"].map(lambda v: str(v).strip().lower() if pd.notna(v) else None)
     out["source_system"] = out["source_system"].map(lambda v: str(v).strip() if pd.notna(v) else None)

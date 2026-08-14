@@ -1,5 +1,10 @@
 # Crypto AML & Data Quality Analytics Engine
 
+[![ci](https://github.com/taeseok2/crypto-aml-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/taeseok2/crypto-aml-engine/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![duckdb](https://img.shields.io/badge/warehouse-DuckDB-yellow)
+![license](https://img.shields.io/badge/license-MIT-green)
+
 A DuckDB warehouse that turns a raw on-chain transaction feed into a scored AML case
 queue, under a zero-loss reconciliation control on every batch. Detection logic lives
 in reviewable SQL, not in procedural code.
@@ -33,6 +38,20 @@ python -m src.ingestion --db data/aml.duckdb  # ingest, quarantine, load, reconc
 pytest -v                                     # 51 tests
 streamlit run dashboards/streamlit_app.py
 ```
+
+## Reference run
+
+| Metric | Value |
+| --- | --- |
+| Source records | 1,000 |
+| Loaded to `transactions` | 962 |
+| Quarantined | 38 (3.80% exception rate) |
+| Row variance / USD variance | 0 / $0.00 |
+| Structuring wallets flagged (Rule A) | 8 |
+| Rapid pass-through hops flagged (Rule B) | 18 |
+| Wallets flagged for mandatory sanctions review | 21 |
+| HIGH tier cases in the queue | 3 |
+| Test suite | 53 passed, 92% coverage on `src` |
 
 `make pipeline test app` runs the same sequence. The CLI exits non-zero if the
 zero-loss control fails, so it can gate a scheduler or a CI job directly.
@@ -150,14 +169,22 @@ Thresholds live in `ref_threshold`. Retuning a rule is an `UPDATE`, not a deploy
 
 | Component | Weight | Saturation |
 | --- | --- | --- |
-| Sanctioned counterparty | 45 | 1 transaction (any direct hit) |
+| Sanctioned counterparty | 45 | 75% on any hit, full weight at 3 contacts or $100k exposure |
 | Rule A structuring | 25 | 70% of weight at the 3-leg trigger, full weight at 6 legs |
 | Rule B pass-through | 20 | 60% of weight at 1 hop, full weight at 3 hops |
 | Transaction velocity | 5 | 50 transactions per active day |
 | Open data quality findings | 5 | 3 severe findings |
 
 Score is `LEAST(100, sum of components)`. Tiers: `CRITICAL >= 75`, `HIGH >= 50`,
-`MEDIUM >= 25`, else `LOW`. Every component is exposed as its own column in
+`MEDIUM >= 25`, else `LOW`.
+
+Any direct contact with an active sanctions list also sets `is_mandatory_review`, a
+separate boolean that sorts to the top of the case queue. Sanctions exposure is a
+regulatory obligation rather than a probabilistic signal, so it is carried as a flag
+instead of being force-inflated into the score, which keeps the score an honest
+ranking of relative risk. Within sanctioned wallets the component scales with contact
+count and dollar exposure, so a single $19k contact does not tie with $250k across
+three counterparties. Every component is exposed as its own column in
 `v_risk_score`, so an analyst can see exactly which signals produced a score. Weights
 are stored in `ref_risk_weight` and are auditable as data.
 
@@ -203,3 +230,7 @@ with zero variance, or if any detection view returns no rows.
 | `dashboards/streamlit_app.py` | KPI header, case queue, audit log inspector, reconciliation |
 | `tests/test_pipeline.py` | Pytest suite |
 | `.github/workflows/ci.yml` | Lint, test, coverage, pipeline gate |
+
+## License
+
+MIT. See `LICENSE`.
