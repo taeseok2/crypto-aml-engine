@@ -1,0 +1,29 @@
+name: aml_engine
+version: "1.0.0"
+config-version: 2
+profile: aml_engine
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages", "logs"]
+
+# Medallion layout on top of the DuckDB warehouse that src.ingestion loads.
+#   bronze: one typed, renamed view per warehouse table (no business logic)
+#   silver: conformed event stream and detection logic, ported from sql/02 and sql/03
+#   gold:   dimensional model (dims + facts) and business-facing marts
+models:
+  aml_engine:
+    bronze:
+      +schema: bronze
+      +materialized: view
+    silver:
+      +schema: silver
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: table
+
+flags:
+  send_anonymous_usage_stats: false

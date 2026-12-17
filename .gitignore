@@ -10,3 +10,7 @@ htmlcov/
 data/*.duckdb
 data/*.duckdb.wal
 data/landing/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml

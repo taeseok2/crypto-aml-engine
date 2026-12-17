@@ -1,0 +1,48 @@
+version: 2
+
+models:
+  - name: slv_wallet_flow
+    description: Directional event stream, one row per wallet per leg (IN and OUT).
+    columns:
+      - name: direction
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["IN", "OUT"]
+      - name: wallet_address
+        data_tests: [not_null]
+  - name: slv_structuring_window
+    description: Rule A, rolling 24h sub threshold band windows per sending wallet.
+  - name: slv_rule_structuring
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+  - name: slv_pass_through_hops
+    description: Rule B, inbound leg paired with the next outbound leg at the same wallet.
+    columns:
+      - name: dwell_minutes
+        data_tests: [non_negative]
+  - name: slv_rule_pass_through
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+  - name: slv_rule_hits
+    description: Unified rule hit feed across structuring, pass through, and sanctions.
+    columns:
+      - name: rule_code
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["STRUCTURING", "PASS_THROUGH", "SANCTIONS"]
+  - name: slv_wallet_activity
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+  - name: slv_sanction_exposure
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+  - name: slv_wallet_data_quality
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]

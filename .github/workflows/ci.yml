@@ -59,6 +59,16 @@ jobs:
           print("pipeline gate OK")
           PY
 
+      - name: dbt build (bronze, silver, gold models + data tests)
+        working-directory: dbt
+        env:
+          DBT_PROFILES_DIR: .
+          AML_DUCKDB_PATH: ../data/aml.duckdb
+        run: |
+          pip install -r ../requirements-dbt.txt
+          dbt build --fail-fast
+          dbt source freshness
+
       - name: Upload warehouse artifact
         if: matrix.python-version == '3.12'
         uses: actions/upload-artifact@v4

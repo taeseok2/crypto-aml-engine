@@ -1,0 +1,123 @@
+version: 2
+
+models:
+  - name: dim_wallet
+    description: Wallet dimension with attribution and sanctions status.
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: wallet_key
+        data_type: varchar
+        constraints: [{type: not_null}]
+        data_tests: [unique, not_null]
+      - name: wallet_address
+        data_type: varchar
+        constraints: [{type: not_null}]
+        data_tests: [unique]
+      - name: attribution_label
+        data_type: varchar
+      - name: attribution_category
+        data_type: varchar
+      - name: is_exchange
+        data_type: boolean
+      - name: is_mixer
+        data_type: boolean
+      - name: is_sanctioned
+        data_type: boolean
+      - name: sanctions_list
+        data_type: varchar
+      - name: first_seen_ts
+        data_type: timestamp with time zone
+      - name: last_seen_ts
+        data_type: timestamp with time zone
+
+  - name: dim_date
+    description: Calendar dimension and semantic layer time spine.
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+        data_tests: [unique, not_null]
+      - name: date_key
+        data_tests: [unique, not_null]
+
+  - name: fct_transactions
+    description: Transaction fact, one row per leg, incremental on ingested_at.
+    config:
+      contract: {enforced: true}
+    columns:
+      - name: tx_id
+        data_type: varchar
+        constraints: [{type: not_null}]
+        data_tests: [unique, not_null]
+      - name: record_uid
+        data_type: varchar
+      - name: date_key
+        data_type: integer
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: tx_date
+        data_type: date
+      - name: tx_ts
+        data_type: timestamp with time zone
+      - name: from_wallet_key
+        data_type: varchar
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_wallet')
+                field: wallet_key
+      - name: to_wallet_key
+        data_type: varchar
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_wallet')
+                field: wallet_key
+      - name: amount_satoshi
+        data_type: bigint
+      - name: price_usd
+        data_type: decimal(18,2)
+      - name: amount_usd
+        data_type: decimal(20,2)
+        data_tests: [not_null, non_negative]
+      - name: chain
+        data_type: varchar
+      - name: batch_id
+        data_type: varchar
+      - name: ingested_at
+        data_type: timestamp with time zone
+
+  - name: mart_wallet_risk_score
+    description: Weighted 0 to 100 composite risk score per wallet (weights in ref_risk_weight).
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+      - name: risk_tier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+
+  - name: mart_case_queue
+    description: Analyst review queue, every wallet with a nonzero score plus rule tags and narrative.
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+
+  - name: mart_batch_data_quality
+    description: Per batch load, quarantine, and reconciliation scorecard.
+    columns:
+      - name: batch_id
+        data_tests: [unique, not_null]
+      - name: reconciliation_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["PASS"]

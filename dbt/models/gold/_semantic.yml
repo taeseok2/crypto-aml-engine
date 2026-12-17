@@ -1,0 +1,70 @@
+version: 2
+
+semantic_models:
+  - name: transactions
+    description: Semantic model over the transaction fact for governed metrics.
+    model: ref('fct_transactions')
+    defaults:
+      agg_time_dimension: tx_date
+    entities:
+      - name: transaction
+        type: primary
+        expr: tx_id
+      - name: sender
+        type: foreign
+        expr: from_wallet_key
+      - name: receiver
+        type: foreign
+        expr: to_wallet_key
+    dimensions:
+      - name: tx_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: chain
+        type: categorical
+    measures:
+      - name: transaction_count
+        agg: count
+        expr: tx_id
+      - name: volume_usd
+        agg: sum
+        expr: amount_usd
+      - name: active_senders
+        agg: count_distinct
+        expr: from_wallet_key
+
+  - name: wallets
+    model: ref('dim_wallet')
+    entities:
+      - name: wallet
+        type: primary
+        expr: wallet_key
+    dimensions:
+      - name: is_sanctioned
+        type: categorical
+      - name: attribution_category
+        type: categorical
+
+metrics:
+  - name: transaction_count
+    label: Transactions
+    type: simple
+    type_params:
+      measure: transaction_count
+  - name: volume_usd
+    label: Transaction volume (USD)
+    type: simple
+    type_params:
+      measure: volume_usd
+  - name: avg_transaction_usd
+    label: Average transaction size (USD)
+    type: ratio
+    type_params:
+      numerator: volume_usd
+      denominator: transaction_count
+  - name: active_senders
+    label: Active sending wallets
+    type: simple
+    type_params:
+      measure: active_senders

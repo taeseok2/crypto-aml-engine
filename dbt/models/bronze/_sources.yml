@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: warehouse
+    description: Tables loaded by src.ingestion (landing -> quarantine -> load -> reconcile).
+    schema: main
+    tables:
+      - name: transactions
+        description: Records that cleared every quarantine rule. Grain is one transaction leg.
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 24, period: hour}
+          error_after: {count: 72, period: hour}
+        columns:
+          - name: tx_id
+            data_tests: [unique, not_null]
+      - name: audit_exceptions
+      - name: audit_batch
+      - name: audit_reconciliation
+      - name: sanctioned_wallets
+      - name: wallet_labels
+      - name: ref_threshold
+      - name: ref_risk_weight

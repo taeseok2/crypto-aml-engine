@@ -1,0 +1,7 @@
+aml_engine:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('AML_DUCKDB_PATH', '../data/aml.duckdb') }}"
+      threads: 4

@@ -23,8 +23,8 @@ SELECT
     COUNT(*)                     AS sanctioned_tx_count,
     ROUND(SUM(f.amount_usd), 2)  AS sanctioned_usd,
     MAX(s.risk_weight)           AS max_list_weight,
-    ANY_VALUE(s.list_name)       AS list_name,
-    ANY_VALUE(s.entity_name)     AS sanctioned_entity
+    FIRST(s.list_name ORDER BY s.risk_weight DESC, s.list_name) AS list_name,
+    FIRST(s.entity_name ORDER BY s.risk_weight DESC, s.list_name) AS sanctioned_entity
 FROM v_wallet_flow f
 JOIN sanctioned_wallets s
   ON s.wallet_address = f.counterparty

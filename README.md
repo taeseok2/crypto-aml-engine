@@ -56,6 +56,31 @@ streamlit run dashboards/streamlit_app.py
 `make pipeline test app` runs the same sequence. The CLI exits non-zero if the
 zero-loss control fails, so it can gate a scheduler or a CI job directly.
 
+## dbt transformation layer (medallion)
+
+`dbt/` rebuilds the warehouse logic as a dbt Core project on the same DuckDB file, in three layers:
+
+| Layer | Schema | Models | What lives there |
+| --- | --- | --- | --- |
+| Bronze | `bronze` | 8 views | One typed, renamed view per warehouse table, no business logic |
+| Silver | `silver` | 9 views | Directional wallet flow and the detection rules, ported from `sql/02` and `sql/03` |
+| Gold | `gold` | 6 tables | `dim_wallet`, `dim_date`, incremental `fct_transactions`, and the marts `mart_wallet_risk_score`, `mart_case_queue`, `mart_batch_data_quality` |
+
+* 66 data tests: unique, not null, accepted values, relationships from the fact to both dimensions, a custom `non_negative` generic test, and 3 singular tests (zero variance reconciliation, fact to bronze row and dollar parity, and row for row parity between `mart_case_queue` and the legacy `v_case_queue` view).
+* Enforced model contracts on `dim_wallet` and `fct_transactions`, so a column type change fails the build instead of reaching a dashboard.
+* `fct_transactions` is incremental on `ingested_at`, so a rerun only scans new batches.
+* Source freshness on `transactions` (warn after 24h, error after 72h).
+* Semantic layer: 2 semantic models and 4 governed metrics (transaction count, USD volume, average transaction size, active senders) with `dim_date` as the time spine.
+
+The parity test earned its keep during the port: it caught the legacy risk view choosing a sanctions list name with `ANY_VALUE`, which made the review queue narrative nondeterministic for wallets exposed to more than one list. Both versions now take the highest weight list first.
+
+```bash
+pip install -r requirements-dbt.txt
+make dbt        # runs the ingestion pipeline, then dbt build
+```
+
+CI runs `dbt build --fail-fast` and `dbt source freshness` after the end to end pipeline gate.
+
 ---
 
 # Part 1: Technical Data Mapping Specification

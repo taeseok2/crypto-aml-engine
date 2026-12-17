@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: brz_transactions
+    description: Typed 1:1 view of loaded transactions.
+    columns:
+      - name: tx_id
+        data_tests: [unique, not_null]
+      - name: record_uid
+        data_tests: [unique, not_null]
+      - name: amount_usd
+        data_tests: [not_null, non_negative]
+      - name: tx_ts
+        data_tests: [not_null]
+  - name: brz_audit_exceptions
+    columns:
+      - name: exception_id
+        data_tests: [unique, not_null]
+      - name: severity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+  - name: brz_audit_batch
+    columns:
+      - name: batch_id
+        data_tests: [unique, not_null]
+  - name: brz_audit_reconciliation
+    columns:
+      - name: recon_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["PASS", "FAIL"]
+      - name: batch_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('brz_audit_batch')
+                field: batch_id
+  - name: brz_sanctioned_wallets
+    columns:
+      - name: wallet_address
+        data_tests: [unique, not_null]
+  - name: brz_wallet_labels
+    columns:
+      - name: wallet_address
+        data_tests: [unique]
+  - name: brz_ref_threshold
+    columns:
+      - name: threshold_key
+        data_tests: [unique, not_null]
+  - name: brz_ref_risk_weight
+    columns:
+      - name: rule_code
+        data_tests: [unique, not_null]
